@@ -1,3 +1,4 @@
+import { encodeProject, decodeProject } from './project.js';
 import { imageLine } from './camera.js';
 import { createLineGuide } from './dust.js';
 import { sampleArtwork, sampleImage } from './cloud.js';
@@ -32,6 +33,7 @@ let request = 0;
 let frame;
 let spinning = false;
 let paused = false, playTime = 0;
+let recording;
 let depthMap;
 function resolution() {
   return Number(get('quality').value) || (canvas.clientWidth < 600 ? 280 : 420);
@@ -132,7 +134,7 @@ function redraw() {
     frame = undefined;
     if (!renderer) return;
     const active = hover.active || drag || spinning || lineEnabled.checked;
-    const fps = !active ? 30 : 60;
+    const fps = recording || !active ? 30 : 60;
     const interval = lastFrame === undefined ? Infinity : time - lastFrame;
     if (!paused && interval < 1000 / fps - 1) {
       redraw();
@@ -146,7 +148,8 @@ function redraw() {
       if (spinning && !drag) camera.yaw += elapsed * .0006;
     }
     draw(playTime);
-    if (!paused) redraw();
+    if (recording) recording.capture();
+    if (!paused || recording) redraw();
   });
 }
 
@@ -166,27 +169,77 @@ get('spin').onclick = () => {
   redraw();
 };
 
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function outputContext() {
+  const output = document.createElement('canvas');
+  output.width = Number(get('resolution').value) || canvas.width;
+  output.height = Math.max(1, Math.round(output.width * canvas.height / canvas.width));
+  return output.getContext('2d');
+}
+
 exportButton.onclick = () => {
   if (!renderer) return;
-  renderer.present();
-  const image = document.createElement('canvas');
-  image.width = canvas.width;
-  image.height = canvas.height;
-  const context = image.getContext('2d');
-  context.drawImage(canvas, 0, 0);
-  context.drawImage(get('dust'), 0, 0);
-  image.toBlob(blob => {
-    if (!blob) {
-      status.textContent = 'Could not export the preview.';
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'point-cloud.png';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const context = outputContext();
+  renderer.capture(context, get('transparent').checked);
+  context.canvas.toBlob(blob => {
+    if (blob) download(blob, 'point-cloud.png');
+    else status.textContent = 'Could not export the preview.';
   }, 'image/png');
+};
+
+const record = get('record');
+record.disabled = !window.MediaRecorder?.isTypeSupported('video/webm') || !canvas.captureStream;
+record.onclick = () => {
+  if (recording) {
+    recording.stop();
+    return;
+  }
+  if (!renderer) return;
+  const context = outputContext();
+  const stream = context.canvas.captureStream(30);
+  const chunks = [];
+  try {
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstop = () => {
+      for (const track of stream.getTracks()) track.stop();
+      if (chunks.length) download(new Blob(chunks, {type:'video/webm'}), 'point-cloud.webm');
+      else status.textContent = 'Recording failed.';
+      recording = null;
+      record.textContent = 'Record WebM';
+      record.disabled = false;
+    };
+    recorder.start(1000);
+    let lastCapture = -Infinity;
+    recording = {
+      capture() {
+        const now = performance.now();
+        if (now - lastCapture < 32) return;
+        lastCapture = now;
+        if (canvas.width === context.canvas.width && canvas.height === context.canvas.height) {
+          context.drawImage(canvas,0,0);
+        } else renderer.capture(context, false);
+      },
+      stop() {
+        if (recorder.state !== 'inactive') recorder.stop();
+        record.disabled = true;
+      },
+    };
+    record.textContent = 'Stop & save';
+    if (paused) get('play').click();
+    redraw();
+  } catch {
+    for (const track of stream.getTracks()) track.stop();
+    status.textContent = 'This browser could not start WebM recording.';
+  }
 };
 
 let currentCloud;
@@ -356,6 +409,7 @@ canvas.addEventListener('pointerleave', () => {
 });
 canvas.addEventListener('lostpointercapture', event => {
   if (event.pointerId === drag?.id) {
+    if (drag.mode) rememberSettings();
     drag = undefined;
   }
 });
@@ -372,6 +426,7 @@ canvas.addEventListener('keydown', event => {
 });
 canvas.addEventListener('webglcontextlost', event => {
   event.preventDefault();
+  recording?.stop();
   cancelDepth();
   ++request;
   estimate.disabled = true;
@@ -402,3 +457,75 @@ startPreview();
 
 document.addEventListener('input', redraw);
 document.addEventListener('change', redraw);
+
+const presets = {
+  silk: { 'line-height': 50, 'line-angle': 0, 'fall-speed': 1, 'wind-direction': 0, 'quick-fade': true, depth: 55, scatter: 0, size: 1 },
+  drift: { 'line-height': 60, 'line-angle': -18, 'fall-speed': .55, 'wind-direction': 32, 'quick-fade': false, depth: 36, scatter: 7, size: .7 },
+  rain: { 'line-height': 35, 'line-angle': 10, 'fall-speed': 2, 'wind-direction': 5, 'quick-fade': false, depth: 20, scatter: 3, size: .6 },
+};
+const controls = [...document.querySelectorAll('input[type=range], input[type=checkbox], select')];
+function settings() {
+  return Object.fromEntries(controls.map(el => [el.id, el.type === 'checkbox' ? el.checked : el.value]));
+}
+
+function applySettings(values) {
+  for (const el of controls) {
+    if (!Object.hasOwn(values, el.id)) continue;
+    const value = values[el.id];
+    if (el.type === 'checkbox') el.checked = Boolean(value);
+    else if (el.type === 'range' && Number.isFinite(Number(value))) el.value = value;
+    else if (el.tagName === 'SELECT' && [...el.options].some(o => o.value === value)) el.value = value;
+    el.dispatchEvent(new Event('input'));
+  }
+  syncLine();
+  redraw();
+}
+
+get('preset').onchange = event => {
+  const preset = presets[event.target.value];
+  if (preset) applySettings({ ...preset, line: true });
+};
+document.addEventListener('input', event => {
+  if (Object.hasOwn(presets.silk, event.target.id)) get('preset').value = 'custom';
+});
+function rememberSettings() {
+  try { localStorage.setItem('studio.settings', JSON.stringify(settings())); } catch {}
+}
+document.addEventListener('change', rememberSettings);
+try {
+  const saved = JSON.parse(localStorage.getItem('studio.settings'));
+  if (saved && renderer) {
+    applySettings(saved);
+    loadImage(source, depthMap);
+  }
+} catch {}
+
+get('save').onclick = () => {
+  try {
+    const json = encodeProject(settings(), camera, get('source').textContent, source, depthMap);
+    download(new Blob([json], { type: 'application/json' }), 'point-cloud.json');
+  } catch { status.textContent = 'Could not save this image as a project.'; }
+};
+
+get('project').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || !renderer) return;
+  cancelDepth();
+  const id = ++request;
+  estimate.disabled = true;
+  try {
+    const project = await decodeProject(await file.text());
+    if (id !== request) return;
+    applySettings(project.settings);
+    Object.assign(camera, project.camera);
+    loadImage(project.image, project.map);
+    rememberSettings();
+    get('source').textContent = project.name || file.name;
+    status.textContent = project.map ? 'Saved depth map loaded.' : 'Depth source: image brightness';
+  } catch {
+    if (id === request) status.textContent = 'Could not read this project.';
+  } finally {
+    if (id === request) estimate.disabled = false;
+  }
+};

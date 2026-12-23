@@ -37,6 +37,7 @@
     </div>
   </section>
   <aside id="settings">
+    <label>Preset <select id="preset"><option value="custom">Custom</option><option value="silk">Silk</option><option value="drift">Drift</option><option value="rain">Rain</option></select></label>
     <h2>Point cloud</h2>
     <label>Depth <input id="depth" type="range" min="0" max="100" value="55"></label>
     <label>Scatter <input id="scatter" type="range" min="0" max="100" value="0"></label>
@@ -47,8 +48,13 @@
     </div>
     <label>Quality <select id="quality"><option value="auto">Auto</option><option value="280">Light</option><option value="420">Standard</option><option value="560">Fine</option></select></label>
     <h2>Export</h2>
+    <label>Width <select id="resolution"><option value="0">Preview</option><option>1280</option><option>1920</option><option>2560</option></select></label>
+    <label class="check"><input id="transparent" type="checkbox"> Transparent PNG</label>
     <div class="actions">
       <button id="export" class="primary" type="button" disabled>Export PNG</button>
+      <button id="record">Record WebM</button>
+      <button id="save">Save project</button>
+      <label class="button">Open project<input id="project" type="file" accept=".json"></label>
     </div>
     <p id="status" role="status">Depth source: image brightness</p>
     <p class="hint" id="line-hint">Drag the line to move it or an endpoint to rotate it. Drag elsewhere to orbit. Scroll to zoom.</p>

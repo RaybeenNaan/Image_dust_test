@@ -3,13 +3,13 @@ import { createClock, ParticleField } from './simulation.js';
 import { createTrails } from './trails.js';
 
 export function createRenderer(canvas) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false });
   if (!gl) throw new Error('This preview requires a browser with WebGL 2 enabled.');
   const trails = createTrails(gl);
   const clock = createClock();
   const frame = createCameraFrame();
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(.047, .051, .067, 1);
   let field, last, guide, ratio = 1;
@@ -38,7 +38,26 @@ export function createRenderer(canvas) {
       return field.count;
     },
     suspend() { clock.suspend(); },
-    present,
+    capture(context, transparent) {
+      if (!last) return;
+      const width = canvas.width, height = canvas.height;
+      const output = context.canvas;
+      try {
+        if (width !== output.width) canvas.width = output.width;
+        if (height !== output.height) canvas.height = output.height;
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        if (transparent) gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        trails.draw(field, frame, last.size, canvas.width / frame.width);
+        context.clearRect(0,0,output.width,output.height);
+        context.drawImage(canvas,0,0);
+      } finally {
+        gl.clearColor(.047, .051, .067, 1);
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        present();
+      }
+    },
     imagePoint(x,y) { return imagePoint(frame, x, y); },
     hit(x,y) {
       if (!guide) return;

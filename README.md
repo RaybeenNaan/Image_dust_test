@@ -1,18 +1,44 @@
 # Point Cloud Studio
 
-Run `python3 -m http.server 8766 --bind 127.0.0.1` from this directory and open [the studio](http://127.0.0.1:8766/) in a WebGL 2 browser.
+Turn an image into flowing 3D strands in a WebGL 2 browser. Images stay on your device.
 
-Open an image to turn it into fine colored strands. Hover to part them, drag or use the arrow keys to orbit, and scroll to zoom. Depth and Scatter shape the cloud. Strand width sets the ribbon width in CSS pixels. The counter reports the number of sampled strands.
+## Getting started
 
-The line stays on the image plane as you orbit. Position moves the line perpendicular to its angle. Above the line the fall builds gradually. Below-line speed and Wind offset control the flow on its lower side. Positive wind turns toward the right end of a horizontal line. Quick fade starts when a strand passes 30% of the image height beyond the line and fades it over 100 milliseconds. Switch it off for a longer fall. In both modes, strands fade across the first 10 CSS pixels beneath the projected image edge and are invisible beyond that distance. Switching Line off returns the image to its resting shape.
+Node.js 24+ → clone → start. No package install needed.
 
-Brightness supplies the initial depth. Import an aligned grayscale depth map for more control. White is nearer. **Estimate depth** downloads Depth Anything V2 Small on its first run and performs inference locally in a worker. **Export PNG** captures the current frame and line guide.
+```sh
+git clone https://github.com/RaybeenNaan/Image_dust_test.git
+cd Image_dust_test
+npm start
+```
 
-## Implementation
+Open [localhost](http://127.0.0.1:8766/) → **Open image** → choose a preset → drag the line.
 
-- `cloud.js` samples the source colors and depth. `simulation.js` advances the displayed particles at 120 Hz, including hover, wind and recycling.
-- `history.js` tracks timestamped trail samples and strand lifetimes. It sorts visible strands back to front in camera space.
-- `trails.js` stores positions in a GPU texture ring and renders tapered triangle ribbons. `camera.js` provides the transform shared by hover, ribbons and the guide.
-- `renderer.js` coordinates simulation and presentation. `studio.js` connects the preview to image inputs and controls.
+Optional → copy `.env.example` to `.env` → set `HOST` or `PORT` → restart.
+Defaults → `127.0.0.1` and `8766`.
 
-Run `node --test tests/particles.test.mjs` with Node 24 to check timing, flow, hover, camera projection, history and transparency order.
+## Five updates
+
+1. **Flow fixes** → rotate the line to 90° → use Position to move it sideways. Hover parts strands even at 3× speed.
+2. **Motion** → adjust wind and speed. Local currents bend the strands while a drifting layer preserves the image.
+3. **Performance** → Quality → Light, Standard or Fine. Auto samples at 280 or 420 pixels based on canvas width.
+4. **Editing** → drag the line to move it → drag an endpoint to rotate → drag elsewhere to orbit. Pause to fine-tune values.
+5. **Output** → Save project stores the image, depth map, camera and controls in JSON. Reopen to replay from the start. Export PNG or Record WebM → Stop & save. Exports omit the guide.
+
+Depth → brightness by default → import a grayscale map or choose **Estimate depth**. The first estimate downloads Depth Anything V2 Small.
+
+Quick fade → 30% of the image height past the line → fade over 100 ms. Both modes end within 10 screen pixels below the image.
+
+## Code and tests
+
+- `cloud.js` + `depth-worker.js` → sample colors and depth
+- `simulation.js` → motion, collisions and recycling at 120 Hz
+- `camera.js` + `dust.js` → project and position the guide
+- `history.js` + `trails.js` + `renderer.js` → sort and draw WebGL ribbons
+- `studio.js` + `project.js` → controls, export and project files
+
+`npm test` → timing, hover, flow, projection, trail history and project validation.
+
+## License
+
+[MIT](LICENSE) for code. [IBM Plex Mono](fonts/ibm-plex-mono-LICENSE.txt) and [Instrument Serif](fonts/instrument-serif-LICENSE.txt) use SIL OFL 1.1.
