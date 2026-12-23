@@ -21,18 +21,18 @@ h1 { font-size: clamp(24px, 5vw, 40px); }
 h1 em { color: var(--accent); }
 h2 { font-size: 28px; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 252px; min-height: 75vh; gap: 12px; padding: 16px; }
-.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; border: 1px solid var(--line); min-width: 0; }
-canvas { display: block; width: 100%; height: clamp(330px, 72vh, 850px); touch-action: none; cursor: grab; }
+.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto auto auto; border: 1px solid var(--line); min-width: 0; }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 canvas:active { cursor: grabbing; }
 .caption { display: flex; justify-content: space-between; gap: 12px; padding: 12px; border-top: 1px solid var(--line); font-size: 11px; color: #b4b9c3; }
 #source { overflow-wrap: anywhere; }
 #count { white-space: nowrap; }
 aside { background: #191b20; border: 1px solid var(--line); padding: 18px; }
-aside > label { display: grid; gap: 8px; margin: 22px 0; }
-input[type=range] { width: 100%; accent-color: var(--accent); }
+aside > label { display: grid; gap: 8px; margin: 14px 0; }
+input[type=range] { width: 100%; min-width: 0; accent-color: var(--accent); }
 .actions { display: grid; gap: 8px; }
 button, .button { position: relative; font: inherit; text-align: center; display: inline-block; padding: 10px; background: #23262c; color: inherit; border: 1px solid var(--line); cursor: pointer; }
-header .button { background: var(--accent); color: #161a11; white-space: nowrap; }
+.primary { background: var(--accent); color: #161a11; white-space: nowrap; }
 .button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 :focus-visible, .button:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
 .hint, #status { font-size: 12px; color: #b4b9c3; line-height: 1.5; }
@@ -41,8 +41,41 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
 button:disabled { opacity: .55; cursor: default; }
 .dust-stage { position: relative; min-width: 0; }
 #dust { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#view.line-mode { cursor: crosshair; }
+
 .line-bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 12px; border-top: 1px solid var(--line); }
 .line-bar label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .line-bar input[type=range] { width: clamp(76px, 9vw, 134px); }
 .line-bar input { accent-color: var(--accent); }
+
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-latin-400-normal.woff2); font-display: swap; }
+@font-face { font-family: "Instrument Serif"; font-style: italic; src: url(fonts/instrument-serif-latin-400-italic.woff2); font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url(fonts/ibm-plex-mono-latin-400-normal.woff2); font-display: swap; }
+body { display: flex; flex-direction: column; height: 100dvh; }
+header { padding: 10px 20px; flex-wrap: wrap; }
+nav, .playback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+main { flex: 1; min-height: 0; font-size: 12px; padding: 10px; gap: 10px; }
+main.wide { grid-template-columns: minmax(0,1fr); }
+.stage, .dust-stage { min-height: 0; }
+.dust-stage { background: #0c0d11; }
+#view { position: absolute; inset: 0; }
+aside { overflow: auto; padding: 14px; scrollbar-width: thin; }
+aside h2 { margin-top: 18px; }
+aside > label { grid-template-columns: 1fr auto; align-items: center; }
+aside input[type=range] { grid-area: 2 / 1 / 3 / 3; }
+aside .check { display: flex; }
+.playback { padding: 6px 10px; }
+.line-bar { gap: 10px 16px; padding: 10px; }
+select, input[type=number] { font: inherit; color: inherit; padding: 5px; background: #111214; border: 1px solid var(--line); }
+input[type=number] { width: 58px; text-align: right; }
+button, .button { padding: 8px 11px; }
+button:hover, .button:hover { border-color: var(--accent); }
+nav { font-size: 12px; }
+input { accent-color: var(--accent); }
+@media (max-width: 800px), (max-height: 600px) {
+  body { height: auto; }
+  main { grid-template-columns: minmax(0,1fr); }
+  .dust-stage { height: 55dvh; min-height: 280px; }
+  .line-bar input[type=range] { width: 90px; }
+  .playback { gap: 4px; }
+  nav button, nav .button, .playback button { padding: 7px; }
+}

@@ -63,3 +63,15 @@ export function imageLine(width, height, angle, position) {
   const halfLength = .5 * (Math.abs(cosine) * width + Math.abs(sine) * height) + .08;
   return { sine, cosine, offset, halfLength };
 }
+
+// Intersect a pointer ray with the original image plane.
+export function imagePoint(frame, pixelX, pixelY) {
+  const m = frame.basis;
+  const u = (pixelX - frame.width / 2) / frame.scale;
+  const v = (frame.height / 2 - pixelY) / frame.scale;
+  const a = m[0] + u * m[2], b = u * m[5];
+  const c = m[1] + v * m[2], d = m[4] + v * m[5];
+  const det = a * d - b * c;
+  if (Math.abs(det) < .001) return null;
+  return { x: frame.zoom * (d * u - b * v) / det, y: frame.zoom * (a * v - c * u) / det };
+}

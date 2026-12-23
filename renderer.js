@@ -1,4 +1,4 @@
-import { createCameraFrame, projectGuidePoint, updateCamera } from './camera.js';
+import { createCameraFrame, imagePoint, projectGuidePoint, updateCamera } from './camera.js';
 import { createClock, ParticleField } from './simulation.js';
 import { createTrails } from './trails.js';
 
@@ -12,7 +12,7 @@ export function createRenderer(canvas) {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(.047, .051, .067, 1);
-  let field, last, ratio = 1;
+  let field, last, guide, ratio = 1;
 
   function present() {
     if (!last) return;
@@ -20,8 +20,8 @@ export function createRenderer(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     trails.draw(field, frame, last.size, ratio);
     const line = last.emitter.line;
-    let guide;
-    if (line) {
+    guide = null;
+    if (line && last.showGuide) {
       const x = line.halfLength * line.cosine, y = line.halfLength * line.sine;
       const cx = line.offset * line.sine, cy = line.offset * line.cosine;
       guide = [projectGuidePoint(frame, cx - x, cy + y), projectGuidePoint(frame, cx + x, cy - y)];
@@ -39,6 +39,17 @@ export function createRenderer(canvas) {
     },
     suspend() { clock.suspend(); },
     present,
+    imagePoint(x,y) { return imagePoint(frame, x, y); },
+    hit(x,y) {
+      if (!guide) return;
+      const [a,b] = guide;
+      const dx = (b.x-a.x)*frame.width, dy = (b.y-a.y)*frame.height;
+      const px = x-a.x*frame.width, py = y-a.y*frame.height;
+      if (Math.hypot(px,py) < 13) return 'start';
+      if (Math.hypot(px-dx,py-dy) < 13) return 'end';
+      const t = (px*dx+py*dy)/(dx*dx+dy*dy);
+      if (t >= 0 && t <= 1 && Math.hypot(px-t*dx,py-t*dy) < 9) return 'move';
+    },
     draw(options, now) {
       ratio = Math.min(window.devicePixelRatio || 1, 2);
       const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
@@ -57,7 +68,7 @@ export function createRenderer(canvas) {
         field.pose(options, frame);
         trails.capture(field);
       }
-      const steps = clock.steps(now);
+      const steps = clock.steps(now, options.rate);
       for (let s = 0; s < steps; s++) {
         field.advance(options, frame);
         const due = trails.history.due(field.tick);

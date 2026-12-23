@@ -11,12 +11,6 @@ const lineHeight = get('line-height');
 const lineAngle = get('line-angle');
 const fallSpeed = get('fall-speed');
 const windDirection = get('wind-direction');
-fallSpeed.oninput = () => { get('fall-value').textContent = fallSpeed.value + '×'; };
-windDirection.oninput = () => {
-  const degrees = Number(windDirection.value);
-  get('wind-value').textContent = (degrees > 0 ? '+' : '') + degrees + '°';
-};
-
 let imageWidth, imageHeight;
 function syncLine() {
   if (!lineEnabled.checked) {
@@ -37,11 +31,11 @@ let source = sampleArtwork();
 let request = 0;
 let frame;
 let spinning = false;
+let paused = false, playTime = 0;
 let depthMap;
 function resolution() {
   return Number(get('quality').value) || (canvas.clientWidth < 600 ? 280 : 420);
 }
-
 const hover = { x: 0, y: 0, active: false };
 let lastFrame;
 const exportButton = get('export');
@@ -118,8 +112,10 @@ function draw(time) {
   const depth = Number(get('depth').value) / 55;
   renderer.draw({
     ...camera,
+    rate: Number(get('rate').value),
     hover,
     emitter,
+    showGuide: get('guide').checked,
     quickFade: get('quick-fade').checked,
     fallSpeed: Number(fallSpeed.value),
     windAngle: Number(windDirection.value) * Math.PI / 180,
@@ -135,12 +131,22 @@ function redraw() {
   frame = requestAnimationFrame(time => {
     frame = undefined;
     if (!renderer) return;
-    if (spinning && lastFrame !== undefined) {
-      camera.yaw += (time - lastFrame) * .0006;
+    const active = hover.active || drag || spinning || lineEnabled.checked;
+    const fps = !active ? 30 : 60;
+    const interval = lastFrame === undefined ? Infinity : time - lastFrame;
+    if (!paused && interval < 1000 / fps - 1) {
+      redraw();
+      return;
     }
-    lastFrame = spinning ? time : undefined;
-    draw(time);
-    redraw();
+    const dt = lastFrame === undefined ? 0 : Math.min(1000 / 15, interval);
+    lastFrame = time;
+    if (!paused) {
+      const elapsed = dt * Number(get('rate').value);
+      playTime += elapsed;
+      if (spinning && !drag) camera.yaw += elapsed * .0006;
+    }
+    draw(playTime);
+    if (!paused) redraw();
   });
 }
 
@@ -190,6 +196,53 @@ function loadImage(image, map) {
   depthMap = map;
 }
 get('quality').onchange = () => loadImage(source, depthMap);
+get('restart').onclick = () => { playTime = 0; updateCloud(currentCloud); };
+get('play').onclick = () => {
+  paused = !paused;
+  hover.active = false;
+  lastFrame = undefined;
+  get('play').textContent = paused ? 'Play' : 'Pause';
+  redraw();
+};
+get('panel').onclick = () => {
+  const panel = get('settings');
+  const stacked = matchMedia('(max-width:800px), (max-height:600px)').matches;
+  if (stacked) {
+    panel.hidden = false;
+    panel.scrollIntoView({behavior:'smooth'});
+    return;
+  }
+  panel.hidden = !panel.hidden;
+  document.querySelector('main').classList.toggle('wide', panel.hidden);
+  get('panel').setAttribute('aria-expanded', String(!panel.hidden));
+  redraw();
+};
+get('fullscreen').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch { status.textContent = 'Fullscreen unavailable in this browser.'; }
+};
+document.onfullscreenchange = () => {
+  get('fullscreen').textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+};
+new ResizeObserver(redraw).observe(canvas);
+for (const slider of document.querySelectorAll('input[type=range]')) {
+  const number = document.createElement('input');
+  number.type = 'number';
+  for (const key of ['min','max','step','value']) number[key] = slider[key];
+  const label = slider.parentElement.firstChild.textContent.trim();
+  slider.setAttribute('aria-label', label);
+  number.setAttribute('aria-label', label + ' value');
+  slider.after(number);
+  const units = { 'line-angle': '°', 'wind-direction': '°', 'fall-speed': '×', 'line-height': '%' };
+  if (units[slider.id]) number.after(units[slider.id]);
+  number.onchange = () => {
+    if (number.value) slider.value = number.value;
+    slider.dispatchEvent(new Event('input', {bubbles:true}));
+  };
+  slider.addEventListener('input', () => { number.value = slider.value; });
+}
 function updateCloud(points, image = source) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
@@ -260,18 +313,39 @@ canvas.addEventListener('pointerdown', event => {
   hover.active = false;
   redraw();
   canvas.setPointerCapture(event.pointerId);
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  const mode = renderer?.hit(event.offsetX,event.offsetY);
+  const anchor = renderer?.imagePoint(event.offsetX,event.offsetY);
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, anchor, line: emitter.line };
 });
 canvas.addEventListener('pointermove', event => {
   if (!drag && event.pointerType === 'mouse' && event.buttons === 0) {
+    const hit = renderer?.hit(event.offsetX,event.offsetY);
+    canvas.style.cursor = hit ? (hit === 'move' ? 'move' : 'crosshair') : 'grab';
     const bounds = canvas.getBoundingClientRect();
     hover.x = 2 * (event.clientX - bounds.left) / bounds.width - 1;
     hover.y = 1 - 2 * (event.clientY - bounds.top) / bounds.height;
-    hover.active = true;
+    hover.active = !paused && !hit;
     redraw();
     return;
   }
   if (event.pointerId !== drag?.id) return;
+  if (drag.mode && drag.anchor) {
+    const point = renderer?.imagePoint(event.offsetX,event.offsetY);
+    if (!point) return;
+    const {sine, cosine, offset} = drag.line;
+    if (drag.mode === 'move') {
+      const delta = sine*(point.x-drag.anchor.x) + cosine*(point.y-drag.anchor.y);
+      const span = Math.abs(sine)*imageWidth + Math.abs(cosine)*imageHeight;
+      lineHeight.value = 100 * (.5 - (offset+delta)/span);
+      lineHeight.dispatchEvent(new Event('input',{bubbles:true}));
+    } else {
+      const sign = drag.mode === 'start' ? -1 : 1;
+      const angle = Math.atan2(sign*(offset*cosine-point.y), sign*(point.x-offset*sine));
+      lineAngle.value = 180*angle/Math.PI;
+      lineAngle.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    return;
+  }
   orbit((event.clientX - drag.x) * .008, (event.clientY - drag.y) * .008);
   drag.x = event.clientX;
   drag.y = event.clientY;
@@ -281,7 +355,9 @@ canvas.addEventListener('pointerleave', () => {
   redraw();
 });
 canvas.addEventListener('lostpointercapture', event => {
-  if (event.pointerId === drag?.id) drag = undefined;
+  if (event.pointerId === drag?.id) {
+    drag = undefined;
+  }
 });
 canvas.addEventListener('wheel', event => {
   event.preventDefault();
@@ -323,3 +399,6 @@ canvas.addEventListener('webglcontextrestored', () => {
   startPreview();
 });
 startPreview();
+
+document.addEventListener('input', redraw);
+document.addEventListener('change', redraw);
