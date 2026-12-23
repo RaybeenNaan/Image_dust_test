@@ -220,6 +220,13 @@ test('a high guide maintains emission on a wide source over repeated fade cycles
   }
 });
 
+test('a visible stall has a bounded catch-up budget and no leftover backlog', () => {
+  const clock = createClock();
+  clock.steps(0);
+  assert.equal(clock.steps(2), 8);
+  assert.equal(clock.steps(2 + 1 / 60), 2);
+});
+
 test('grains on one row have distinct trajectories and a drifting source layer', () => {
   const points = new Float32Array(300*6);
   for (let i = 0; i < 300; i++) {

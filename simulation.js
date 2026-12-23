@@ -7,13 +7,14 @@ const FADE_SECONDS = .1;
 export function createClock() {
   let previous, remainder = 0;
   return {
-    steps(now) {
+    steps(now, rate = 1) {
       const elapsed = previous === undefined ? 0 : Math.max(0, now - previous);
       previous = now;
       remainder += elapsed * HZ;
       const steps = Math.floor(remainder + 1e-8);
       remainder -= steps;
-      return steps;
+      // Drop excess backlog after a visible stall, preserving normal 15+ fps timing.
+      return Math.min(Math.ceil(8 * rate), steps);
     },
     suspend() { previous = undefined; },
   };

@@ -59,12 +59,24 @@ export class StrandOrder {
     this.scratch = new Uint32Array(count);
     this.depth = new Float32Array(count);
     this.keys = new Uint32Array(this.depth.buffer);
+    this.frontOrder = new Uint32Array(count);
+    this.frontCached = false;
     this.buckets = new Uint32Array(2048);
   }
 
   update(field, basis, history) {
     let visible = 0;
     const heads = field.heads;
+    // Straight-on flow changes only x/y. Filter the cached z order as strands recycle.
+    const front = basis[2] === 0 && basis[5] === 0 && basis[8] === 1;
+    if (front && this.frontCached && history.size > 1) {
+      for (const i of this.frontOrder) {
+        if (heads[4*i+3] > 0) this.ids[visible++] = (i << 4) | history.available(field.birthTick[i]);
+      }
+      this.sorted = this.ids;
+      return visible;
+    }
+    this.frontCached = false;
     for (let i = 0; i < field.count; i++) {
       const k = i * 4;
       if (heads[k + 3] <= 0) continue;
@@ -90,6 +102,10 @@ export class StrandOrder {
         output[this.buckets[(this.keys[id >>> 4] >>> shift) & 2047]++] = id;
       }
       const swap = input; input = output; output = swap;
+    }
+    if (front && visible === field.count) {
+      for (let i = 0; i < visible; i++) this.frontOrder[i] = input[i] >>> 4;
+      this.frontCached = true;
     }
     this.sorted = input;
     return visible;

@@ -11,10 +11,10 @@ function luminance(data, offset) {
   return (.2126 * data[offset] + .7152 * data[offset + 1] + .0722 * data[offset + 2]) / 255;
 }
 
-export function sampleImage(image, depthMap) {
+export function sampleImage(image, depthMap, resolution = 420) {
   const sourceWidth = image.naturalWidth || image.width;
   const sourceHeight = image.naturalHeight || image.height;
-  const scale = Math.min(1, 420 / Math.max(sourceWidth, sourceHeight));
+  const scale = Math.min(1, resolution / Math.max(sourceWidth, sourceHeight));
   const width = Math.max(1, Math.round(sourceWidth * scale));
   const height = Math.max(1, Math.round(sourceHeight * scale));
   const colors = pixels(image, width, height);

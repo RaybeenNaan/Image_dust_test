@@ -37,6 +37,11 @@ let source = sampleArtwork();
 let request = 0;
 let frame;
 let spinning = false;
+let depthMap;
+function resolution() {
+  return Number(get('quality').value) || (canvas.clientWidth < 600 ? 280 : 420);
+}
+
 const hover = { x: 0, y: 0, active: false };
 let lastFrame;
 const exportButton = get('export');
@@ -89,7 +94,7 @@ estimate.onclick = () => {
         map.width = data.width;
         map.height = data.height;
         map.getContext('2d').putImageData(new ImageData(data.rgba, data.width, data.height), 0, 0);
-        updateCloud(sampleImage(image, map));
+        loadImage(image, map);
         finishDepth('Depth source: Depth Anything V2');
       } catch {
         failDepth();
@@ -179,6 +184,12 @@ exportButton.onclick = () => {
 };
 
 let currentCloud;
+function loadImage(image, map) {
+  updateCloud(sampleImage(image, map, resolution()), image);
+  source = image;
+  depthMap = map;
+}
+get('quality').onchange = () => loadImage(source, depthMap);
 function updateCloud(points, image = source) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
@@ -217,12 +228,11 @@ for (const id of ['image', 'map']) {
       const image = await decode(file);
       if (current !== request) return;
       if (id === 'image') {
-        updateCloud(sampleImage(image), image);
-        source = image;
+        loadImage(image);
         get('source').textContent = file.name;
         status.textContent = 'Depth source: image brightness';
       } else {
-        updateCloud(sampleImage(source, image));
+        loadImage(source, image);
         status.textContent = 'Depth source: ' + file.name + ' (white is nearer)';
       }
     } catch {
@@ -298,7 +308,7 @@ canvas.addEventListener('webglcontextlost', event => {
 function startPreview() {
   try {
     renderer = createRenderer(canvas);
-    updateCloud(currentCloud ?? sampleImage(source));
+    updateCloud(currentCloud ?? sampleImage(source, depthMap, resolution()));
     estimate.disabled = false;
   } catch (error) {
     console.error(error);

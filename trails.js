@@ -63,26 +63,15 @@ const fragment = `#version 300 es
 precision highp float;
 in vec4 tint;
 in float edge;
-uniform vec2 viewport, imageX;
-uniform vec4 imageEdges[6];
-uniform int edgeCount;
+uniform highp sampler2D lowerEdge;
 uniform float fadeHeight;
 uniform vec3 cursor;
 out vec4 pixel;
 
 float imageOpacity() {
-  if (edgeCount == 0) return 1.;
-  vec2 uv = gl_FragCoord.xy / viewport;
-  float x = clamp(uv.x, imageX.x, imageX.y);
-  float bottom = 1e10;
-  for (int i = 0; i < edgeCount; i++) {
-    vec4 e = imageEdges[i];
-    if (x < e.x || x > e.z) continue;
-    float y = min(e.y, e.w);
-    if (e.z > e.x) y = mix(e.y, e.w, (x - e.x) / (e.z - e.x));
-    bottom = min(bottom, y);
-  }
-  return 1. - smoothstep(0., fadeHeight, bottom - uv.y);
+  if (fadeHeight <= 0.) return 1.;
+  float bottom = texelFetch(lowerEdge, ivec2(int(gl_FragCoord.x), 0), 0).r;
+  return 1. - smoothstep(0., fadeHeight, bottom - gl_FragCoord.y);
 }
 
 void main() {
@@ -120,12 +109,15 @@ export function createTrails(gl) {
   const program = makeProgram(gl);
   const u = {};
   for (const name of ['positions', 'colors', 'columns', 'layers', 'ages', 'basis', 'viewport', 'scale', 'zoom', 'width',
-    'cursor', 'imageX', 'imageEdges', 'edgeCount', 'fadeHeight']) {
+    'cursor', 'lowerEdge', 'fadeHeight']) {
     u[name] = gl.getUniformLocation(program, name);
   }
   gl.useProgram(program);
   gl.uniform1i(u.positions, 0);
   gl.uniform1i(u.colors, 1);
+  gl.uniform1i(u.lowerEdge, 2);
+  const edgeTexture = makeTexture(gl, 2, gl.TEXTURE_2D);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 1, 1, 0, gl.RED, gl.FLOAT, null);
   const vao = gl.createVertexArray();
   const buffer = gl.createBuffer();
   gl.bindVertexArray(vao);
@@ -142,6 +134,30 @@ export function createTrails(gl) {
   const history = new TrailHistory();
   const imageEdges = new Float32Array(6 * 4);
   let positions, colors, order;
+  let edgeKey, bottom;
+  function updateBoundary(field, frame) {
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    const key = [w, h, frame.zoom, frame.scale, field.width, field.height, ...frame.basis].join(',');
+    if (edgeKey === key) return;
+    edgeKey = key;
+    const bounds = projectImageEdges(frame, field.width, field.height, imageEdges);
+    if (bottom?.length !== w) bottom = new Float32Array(w);
+    for (let col = 0; col < w; col++) {
+      const x = Math.max(bounds.left, Math.min(bounds.right, (col + .5) / w));
+      let low = Infinity;
+      for (let k = 0; k < bounds.count * 4; k += 4) {
+        const a = imageEdges[k], b = imageEdges[k+2];
+        if (x < a - 1e-6 || x > b + 1e-6) continue;
+        const y = imageEdges[k+1], end = imageEdges[k+3];
+        const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+        low = Math.min(low, b === a ? Math.min(y, end) : y + t * (end - y));
+      }
+      bottom[col] = low * h;
+    }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, edgeTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, 1, 0, gl.RED, gl.FLOAT, bottom);
+  }
   function upload(field, layer) {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, positions);
@@ -188,15 +204,8 @@ export function createTrails(gl) {
         gl.uniform3f(u.cursor, (field.cursor.x + 1) * .5 * gl.drawingBufferWidth,
           (field.cursor.y + 1) * .5 * gl.drawingBufferHeight, pixelRatio);
       } else gl.uniform3f(u.cursor, 0, 0, 0);
-      if (field.line) {
-        const bounds = projectImageEdges(frame, field.width, field.height, imageEdges);
-        gl.uniform4fv(u.imageEdges, imageEdges);
-        gl.uniform2f(u.imageX, bounds.left, bounds.right);
-        gl.uniform1i(u.edgeCount, bounds.count);
-        gl.uniform1f(u.fadeHeight, 10 / frame.height);
-      } else {
-        gl.uniform1i(u.edgeCount, 0);
-      }
+      if (field.line) updateBoundary(field, frame);
+      gl.uniform1f(u.fadeHeight, field.line ? 10 * pixelRatio : 0);
       gl.depthMask(false);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * (2 + history.length), visible);
       gl.depthMask(true);
