@@ -1,6 +1,6 @@
 export const HZ = 120;
 const DT = 1 / HZ;
-const STEERING = 1 - Math.exp(-8 * DT);
+const SOURCE_FRACTION = .18;
 const BASE_SPEED = .95;
 const FADE_SECONDS = .1;
 
@@ -59,6 +59,8 @@ export class ParticleField {
     this.fall = new Float32Array(this.count * 4); // dx, dy, vx, vy
     this.hover = new Float32Array(this.count * 4); // CSS pixels and velocity
     this.birthTick = new Float64Array(this.count);
+    this.drag = new Float32Array(this.count);
+    this.response = new Float32Array(this.count);
     this.release = new Float32Array(this.count);
     this.fadeStart = new Float64Array(this.count).fill(-1);
     this.opacity = new Float32Array(this.count).fill(1);
@@ -76,6 +78,8 @@ export class ParticleField {
         this.colors[4 * i + k] = Math.round(points[source + 3 + k] * 255);
       }
       this.colors[4 * i + 3] = 255;
+      this.drag[i] = 1 - Math.exp(-(6 + 5 * noise(i + 1243)) * DT);
+      this.response[i] = .84 + .32 * noise(i + 9821);
       this.release[i] = noise(i + 331);
       const phase = noise(i + 19) * 2 * Math.PI;
       this.phase[2 * i] = Math.sin(phase);
@@ -118,7 +122,7 @@ export class ParticleField {
     }
   }
 
-  advanceFlow({ fallSpeed, windAngle, quickFade }) {
+  advanceFlow({ fallSpeed, windAngle, quickFade, depth }) {
     const { sine, cosine, offset } = this.line;
     const time = this.tick * DT;
     const gustSin = Math.sin(time * 2), gustCos = Math.cos(time * 2);
@@ -126,6 +130,8 @@ export class ParticleField {
     const fall = this.fall;
     for (let i = 0; i < this.count; i++) {
       const k = i * 4;
+      // A sparse layer of drifting source grains keeps the image legible between emissions.
+      if (this.release[i] < SOURCE_FRACTION) continue;
       const homeY = this.origin[i * 3 + 1];
       const homeBelow = offset - sine * this.origin[i * 3] - cosine * homeY;
       // Stagger new emissions from source pixels already past the quick-fade band.
@@ -137,18 +143,22 @@ export class ParticleField {
       }
       if (this.opacity[i] === 0) this.birthTick[i] = this.tick;
       const below = homeBelow - sine * fall[k] - cosine * fall[k + 1];
-      const speed = flowSpeed(below, this.span, this.height, fallSpeed);
+      const across = cosine * (this.origin[3*i] + fall[k]) - sine * (homeY + fall[k+1]);
+      const current = Math.sin(across * 7 + time * 1.5 + below * 4);
+      const relief = depth * this.origin[3*i + 2];
+      const speed = flowSpeed(below, this.span, this.height, fallSpeed)
+        * this.response[i] * (1 + .075 * current + .09 * relief);
       let nx = -sine, ny = -cosine;
       if (below > 0) {
         const turn = clamp(below / (.1 * this.height));
         const gust = .07 * (gustSin * this.phase[2 * i + 1] + gustCos * this.phase[2 * i]);
-        const angle = (windAngle + gust) * turn;
+        const angle = (windAngle + gust + .19 * current) * turn;
         const n = Math.cos(angle), t = Math.sin(angle);
         nx = -sine * n + cosine * t;
         ny = -cosine * n - sine * t;
       }
-      fall[k + 2] += (speed * nx - fall[k + 2]) * STEERING;
-      fall[k + 3] += (speed * ny - fall[k + 3]) * STEERING;
+      fall[k + 2] += (speed * nx - fall[k + 2]) * this.drag[i];
+      fall[k + 3] += (speed * ny - fall[k + 3]) * this.drag[i];
       const previousY = homeY + fall[k + 1];
       fall[k] += fall[k + 2] * DT;
       fall[k + 1] += fall[k + 3] * DT;
@@ -174,6 +184,8 @@ export class ParticleField {
         this.hover[k] = this.hover[k + 1] = this.hover[k + 2] = this.hover[k + 3] = 0;
         this.fadeStart[i] = -1;
         this.birthTick[i] = this.tick;
+        this.release[i] = SOURCE_FRACTION + (1 - SOURCE_FRACTION) * noise(i + this.tick * 31);
+        this.response[i] = .84 + .32 * noise(i + this.tick * 173);
         opacity = 0;
       }
       this.opacity[i] = opacity;
@@ -239,7 +251,8 @@ export class ParticleField {
       this.heads[k] = x;
       this.heads[k + 1] = y;
       this.heads[k + 2] = z;
-      this.heads[k + 3] = this.opacity[i];
+      const source = this.line && this.release[i] < SOURCE_FRACTION;
+      this.heads[k + 3] = this.opacity[i] * (source ? .68 : 1) * (1 + .14 * Math.min(0, z));
     }
   }
 }

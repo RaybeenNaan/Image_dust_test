@@ -219,3 +219,17 @@ test('a high guide maintains emission on a wide source over repeated fade cycles
     assert.ok(field.opacity.filter(alpha => alpha > 0).length > field.count / 2);
   }
 });
+
+test('grains on one row have distinct trajectories and a drifting source layer', () => {
+  const points = new Float32Array(300*6);
+  for (let i = 0; i < 300; i++) {
+    points[6*i] = i / 150 - 1;
+    points[6*i+1] = -.1;
+  }
+  const field = new ParticleField({points, imageWidth: 2, imageHeight: 1});
+  field.setLine(line);
+  for (let i=0; i<15; i++) field.advance(controls, camera);
+  const drops = field.fall.filter((_, i) => i % 4 === 1);
+  assert.ok(new Set(drops).size > 50);
+  assert.ok(drops.some(y => y === 0));
+});
