@@ -67,6 +67,7 @@ uniform vec2 viewport, imageX;
 uniform vec4 imageEdges[6];
 uniform int edgeCount;
 uniform float fadeHeight;
+uniform vec3 cursor;
 out vec4 pixel;
 
 float imageOpacity() {
@@ -86,7 +87,9 @@ float imageOpacity() {
 
 void main() {
   float aa = min(1., max(.001, fwidth(edge)));
-  pixel = vec4(tint.rgb, tint.a * imageOpacity() * (1. - smoothstep(1. - aa, 1., abs(edge))));
+  float contact = 1.;
+  if (cursor.z > 0.) contact = smoothstep(14., 18., length(gl_FragCoord.xy - cursor.xy) / cursor.z);
+  pixel = vec4(tint.rgb, tint.a * contact * imageOpacity() * (1. - smoothstep(1. - aa, 1., abs(edge))));
 }`;
 
 function makeProgram(gl) {
@@ -117,7 +120,7 @@ export function createTrails(gl) {
   const program = makeProgram(gl);
   const u = {};
   for (const name of ['positions', 'colors', 'columns', 'layers', 'ages', 'basis', 'viewport', 'scale', 'zoom', 'width',
-    'imageX', 'imageEdges', 'edgeCount', 'fadeHeight']) {
+    'cursor', 'imageX', 'imageEdges', 'edgeCount', 'fadeHeight']) {
     u[name] = gl.getUniformLocation(program, name);
   }
   gl.useProgram(program);
@@ -181,6 +184,10 @@ export function createTrails(gl) {
       gl.uniform1f(u.scale, frame.scale * pixelRatio);
       gl.uniform1f(u.zoom, frame.zoom);
       gl.uniform1f(u.width, size * pixelRatio);
+      if (field.cursor?.active) {
+        gl.uniform3f(u.cursor, (field.cursor.x + 1) * .5 * gl.drawingBufferWidth,
+          (field.cursor.y + 1) * .5 * gl.drawingBufferHeight, pixelRatio);
+      } else gl.uniform3f(u.cursor, 0, 0, 0);
       if (field.line) {
         const bounds = projectImageEdges(frame, field.width, field.height, imageEdges);
         gl.uniform4fv(u.imageEdges, imageEdges);

@@ -52,14 +52,18 @@ export class ParticleField {
     this.heads = new Float32Array(pixels * 4);
     this.colors = new Uint8Array(pixels * 4);
     this.home = new Float32Array(this.count * 3);
+    this.origin = this.home;
+    this.scatterAmount = 0;
     this.scatter = new Float32Array(this.home.length);
     this.phase = new Float32Array(this.count * 2);
     this.fall = new Float32Array(this.count * 4); // dx, dy, vx, vy
     this.hover = new Float32Array(this.count * 4); // CSS pixels and velocity
     this.birthTick = new Float64Array(this.count);
+    this.release = new Float32Array(this.count);
     this.fadeStart = new Float64Array(this.count).fill(-1);
     this.opacity = new Float32Array(this.count).fill(1);
     this.tick = 0;
+    this.cursor = null;
     this.line = null;
     this.span = 0;
     this.hoverSettling = 0;
@@ -72,19 +76,28 @@ export class ParticleField {
         this.colors[4 * i + k] = Math.round(points[source + 3 + k] * 255);
       }
       this.colors[4 * i + 3] = 255;
+      this.release[i] = noise(i + 331);
       const phase = noise(i + 19) * 2 * Math.PI;
       this.phase[2 * i] = Math.sin(phase);
       this.phase[2 * i + 1] = Math.cos(phase);
     }
   }
 
-  setLine(line) {
-    if (line === this.line) return;
+  setLine(line, scatter = 0) {
+    if (scatter === this.scatterAmount && line === this.line) return;
+    if (scatter !== this.scatterAmount) {
+      this.scatterAmount = scatter;
+      if (scatter === 0) this.origin = this.home;
+      else {
+        if (this.origin === this.home) this.origin = new Float32Array(this.home.length);
+        for (let i = 0; i < this.home.length; i++) this.origin[i] = this.home[i] + scatter * this.scatter[i];
+      }
+    }
     this.line = line;
     this.span = 0;
     if (line) {
       for (let h = 0; h < this.home.length; h += 3) {
-        this.span = Math.max(this.span, line.sine * this.home[h] + line.cosine * (this.home[h + 1] - line.centerY));
+        this.span = Math.max(this.span, line.sine * this.origin[h] + line.cosine * this.origin[h + 1] - line.offset);
       }
     } else {
       this.fall.fill(0);
@@ -96,6 +109,7 @@ export class ParticleField {
 
   advance(options, camera) {
     this.tick++;
+    this.setLine(this.line, options.scatter);
     if (this.line) this.advanceFlow(options);
     if (options.hover.active) this.hoverSettling = HZ;
     if (this.hoverSettling > 0) {
@@ -105,17 +119,22 @@ export class ParticleField {
   }
 
   advanceFlow({ fallSpeed, windAngle, quickFade }) {
-    const { sine, cosine, centerY } = this.line;
+    const { sine, cosine, offset } = this.line;
     const time = this.tick * DT;
     const gustSin = Math.sin(time * 2), gustCos = Math.cos(time * 2);
     const cutoff = .3 * this.height;
     const fall = this.fall;
     for (let i = 0; i < this.count; i++) {
       const k = i * 4;
-      const homeY = this.home[i * 3 + 1];
-      const homeBelow = -sine * this.home[i * 3] - cosine * (homeY - centerY);
-      // A source behind the cutoff stays invisible until a control reveals it again.
-      if (this.opacity[i] === 0 && quickFade && homeBelow >= cutoff) continue;
+      const homeY = this.origin[i * 3 + 1];
+      const homeBelow = offset - sine * this.origin[i * 3] - cosine * homeY;
+      // Stagger new emissions from source pixels already past the quick-fade band.
+      if (quickFade && homeBelow >= cutoff && (this.opacity[i] === 0 || this.tick === 1)) {
+        this.birthTick[i] = this.tick;
+        const lift = homeBelow - cutoff * .8 * this.release[i];
+        fall[k] = sine * lift;
+        fall[k + 1] = cosine * lift;
+      }
       if (this.opacity[i] === 0) this.birthTick[i] = this.tick;
       const below = homeBelow - sine * fall[k] - cosine * fall[k + 1];
       const speed = flowSpeed(below, this.span, this.height, fallSpeed);
@@ -135,7 +154,7 @@ export class ParticleField {
       fall[k + 1] += fall[k + 3] * DT;
       // Retire a strand at the source image's bottom even in long-fall mode.
       // The render pass enforces the exact pixel limit on the whole ribbon.
-      const bottom = -.5 * this.height;
+      const bottom = Math.min(-.5 * this.height, homeY);
       const y = homeY + fall[k + 1];
       let crossing = Infinity;
       if (y < bottom) crossing = previousY <= bottom ? 0 : (previousY - bottom) / (previousY - y);
@@ -162,7 +181,8 @@ export class ParticleField {
   }
 
   // Sample live world positions for both ribbons and cursor hit testing.
-  pose({ depth, scatter, hover }, camera, integrateHover = false) {
+  pose({ depth, hover }, camera, integrateHover = false) {
+    this.cursor = hover.active ? hover : null;
     const time = this.tick * DT;
     const sx = .018 * Math.sin(1.4 * time), cx = .018 * Math.cos(1.4 * time);
     const sy = .012 * Math.sin(1.1 * time), cy = .012 * Math.cos(1.1 * time);
@@ -170,28 +190,46 @@ export class ParticleField {
     const cursorX = hover.x * camera.width * .5, cursorY = hover.y * camera.height * .5;
     for (let i = 0; i < this.count; i++) {
       const h = i * 3, k = i * 4, p = i * 2;
-      let x = this.home[h] + this.fall[k] + scatter * this.scatter[h] + sx * this.phase[p + 1] + cx * this.phase[p];
-      let y = this.home[h + 1] + this.fall[k + 1] + scatter * this.scatter[h + 1] + cy * this.phase[p + 1] - sy * this.phase[p];
-      let z = this.home[h + 2] * depth + scatter * this.scatter[h + 2];
+      let x = this.origin[h] + this.fall[k] + sx * this.phase[p + 1] + cx * this.phase[p];
+      let y = this.origin[h + 1] + this.fall[k + 1] + cy * this.phase[p + 1] - sy * this.phase[p];
+      let z = this.home[h + 2] * depth + this.scatterAmount * this.scatter[h + 2];
       if (this.hoverSettling) {
         const pixels = camera.scale / Math.max(.25, camera.zoom - m[2] * x - m[5] * y - m[8] * z);
         if (integrateHover) {
-          let tx = 0, ty = 0;
+          let tx = 0, ty = 0, dx = 0, dy = 0;
           if (hover.active) {
-            const dx = (m[0] * x + m[6] * z) * pixels - cursorX;
-            const dy = (m[1] * x + m[4] * y + m[7] * z) * pixels - cursorY;
-            const r2 = dx * dx + dy * dy;
+            dx = (m[0] * x + m[6] * z) * pixels - cursorX;
+            dy = (m[1] * x + m[4] * y + m[7] * z) * pixels - cursorY;
+            // Steer early along the projected velocity, then enforce contact at the current position.
+            const vx = this.fall[k + 2], vy = this.fall[k + 3];
+            const futureX = dx + .045 * pixels * m[0] * vx;
+            const futureY = dy + .045 * pixels * (m[1] * vx + m[4] * vy);
+            const r2 = futureX * futureX + futureY * futureY;
             if (r2 < 2500) {
               const r = Math.sqrt(r2);
               const push = 26 * (1 - r / 50) ** 2;
-              tx = (r > .001 ? dx / r : this.phase[p]) * push;
-              ty = (r > .001 ? dy / r : this.phase[p + 1]) * push;
+              tx = (r > .001 ? futureX / r : this.phase[p]) * push;
+              ty = (r > .001 ? futureY / r : this.phase[p + 1]) * push;
             }
           }
           motion[k + 2] += (260 * (tx - motion[k]) - 26 * motion[k + 2]) * DT;
           motion[k + 3] += (260 * (ty - motion[k + 1]) - 26 * motion[k + 3]) * DT;
           motion[k] += motion[k + 2] * DT;
           motion[k + 1] += motion[k + 3] * DT;
+          if (hover.active) {
+            const px = dx + motion[k], py = dy + motion[k + 1];
+            const distanceSquared = px * px + py * py;
+            if (distanceSquared < 18 * 18) {
+              const r = Math.sqrt(distanceSquared);
+              const nx = r > .001 ? px / r : this.phase[p];
+              const ny = r > .001 ? py / r : this.phase[p + 1];
+              motion[k] = 18 * nx - dx;
+              motion[k + 1] = 18 * ny - dy;
+              const inward = Math.min(0, nx * motion[k + 2] + ny * motion[k + 3]);
+              motion[k + 2] -= inward * nx;
+              motion[k + 3] -= inward * ny;
+            }
+          }
         }
         const dx = motion[k] / pixels, dy = motion[k + 1] / pixels;
         x += m[0] * dx + m[1] * dy;

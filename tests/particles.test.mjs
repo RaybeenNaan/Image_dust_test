@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCameraFrame, projectGuidePoint, projectImageEdges, updateCamera } from '../camera.js';
+import { imageLine, createCameraFrame, projectGuidePoint, projectImageEdges, updateCamera } from '../camera.js';
 import { createClock, flowSpeed, HZ, ParticleField } from '../simulation.js';
 import { SAMPLE_TICKS, SLOTS, StrandOrder, TAIL_SECONDS, TrailHistory } from '../history.js';
 
 const camera = createCameraFrame();
 updateCamera(camera, { yaw: 0, pitch: 0, zoom: 2.45 }, 800, 600);
-const line = { centerY: 0, sine: 0, cosine: 1 };
+const line = { offset: 0, sine: 0, cosine: 1 };
 const controls = { fallSpeed: 1, windAngle: 0, quickFade: true, depth: 1, scatter: 0, hover: { x: 0, y: 0, active: false } };
 
 function setup(y = -.2) {
@@ -46,7 +46,7 @@ test('distance, recycle ticks and history timestamps match at 20/30/60/120 Hz', 
   assert.equal(clock.steps(60 + 1 / 30), 4);
 });
 
-test('quick fade times the 0.3-height crossing; distant sources stay dark until revealed', () => {
+test('quick fade lasts 100 ms and recycles sources beyond the cutoff', () => {
   const field = setup();
   let crossing;
   while (field.tick < HZ && field.opacity[0] > 0) {
@@ -63,14 +63,15 @@ test('quick fade times the 0.3-height crossing; distant sources stay dark until 
   assert.equal(field.opacity[0], 1);
   const distant = setup(-.4);
   for (let i = 0; i < HZ; i++) distant.advance(controls, camera);
-  assert.equal(distant.opacity[0], 0);
+  assert.ok(distant.birthTick[0] > 0);
+  assert.ok(distant.fall[1] > 0);
   distant.advance({ ...controls, quickFade: false }, camera);
   assert.equal(distant.opacity[0], 1);
 });
 
 test('long-fall strands recycle at the bottom even with the line above the image', () => {
   const field = setup(-.45);
-  field.setLine({ ...line, centerY: 1 });
+  field.setLine({ ...line, offset: 1 });
   const options = { ...controls, quickFade: false, fallSpeed: .6 };
   while (field.tick < HZ && field.fadeStart[0] < 0) field.advance(options, camera);
   const crossing = field.fadeStart[0];
@@ -95,7 +96,7 @@ test('below-line controls leave the upper gradient independent', () => {
 test('rotating the source line rotates the flow by the same angle', () => {
   const a = setup(-.2), b = setup(0);
   b.home[0] = -.2;
-  b.setLine({ centerY: 0, sine: 1, cosine: 0 });
+  b.setLine({ offset: 0, sine: 1, cosine: 0 });
   for (let i = 0; i < 45; i++) {
     const wind = { ...controls, quickFade: false, windAngle: .65 };
     a.advance(wind, camera);
@@ -178,5 +179,43 @@ test('image-edge segments follow the full source rectangle through zoom, orbit a
         assert.ok(onEdge);
       }
     }
+  }
+});
+
+test('position sweeps the full image along the normal, including vertical guides', () => {
+  for (const angle of [-90, -35, 0, 45, 90]) {
+    const at = position => imageLine(2, 1, angle * Math.PI / 180, position);
+    const { sine, cosine } = at(.5);
+    const extent = Math.abs(sine) + .5 * Math.abs(cosine);
+    assert.equal(at(0).offset, extent);
+    assert.equal(at(1).offset, -extent);
+    assert.equal(at(.5).offset, 0);
+  }
+});
+
+test('a held pointer excludes fast strands at 3x and scatter moves the physical origin', () => {
+  const field = setup(.2);
+  const fast = { ...controls, quickFade: false, fallSpeed: 3, hover: {active: true, x: 0, y: -.1} };
+  for (let i = 0; i < 180; i++) {
+    field.advance(fast, camera);
+    const scale = camera.scale / (camera.zoom - field.heads[2]);
+    assert.ok(Math.hypot(field.heads[0] * scale, field.heads[1] * scale + 30) >= 17.99);
+  }
+  field.setLine(null);
+  field.scatter[1] = -.45;
+  field.setLine(line, 1);
+  assert.equal(field.span, 0);
+  field.advance({ ...controls, scatter: 1, quickFade: false, windAngle: 1 }, camera);
+  assert.ok(field.fall[0] > 0);
+});
+
+test('a high guide maintains emission on a wide source over repeated fade cycles', () => {
+  const points = new Float32Array(600 * 6);
+  for (let i = 0; i < 600; i++) points[6*i+1] = .5 - i/600;
+  const field = new ParticleField({points, imageWidth: 2, imageHeight: 1});
+  field.setLine(imageLine(2,1,0,0));
+  for(let tick = 0; tick < 360; tick++) {
+    field.advance(controls, camera);
+    assert.ok(field.opacity.filter(alpha => alpha > 0).length > field.count / 2);
   }
 });

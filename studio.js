@@ -1,3 +1,4 @@
+import { imageLine } from './camera.js';
 import { createLineGuide } from './dust.js';
 import { sampleArtwork, sampleImage } from './cloud.js';
 import { createRenderer } from './renderer.js';
@@ -16,14 +17,14 @@ windDirection.oninput = () => {
   get('wind-value').textContent = (degrees > 0 ? '+' : '') + degrees + '°';
 };
 
+let imageWidth, imageHeight;
 function syncLine() {
   if (!lineEnabled.checked) {
     emitter.clear();
     return;
   }
   const angle = Number(lineAngle.value) * Math.PI / 180;
-  const centerY = 1.25 * (1 - 2 * Number(lineHeight.value) / 100);
-  emitter.line = { centerY, sine: Math.sin(angle), cosine: Math.cos(angle) };
+  emitter.line = imageLine(imageWidth, imageHeight, angle, Number(lineHeight.value) / 100);
 }
 
 for (const control of [lineEnabled, lineHeight, lineAngle]) {
@@ -182,7 +183,10 @@ function updateCloud(points, image = source) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
   const extent = Math.max(width, height);
-  const count = renderer.setPoints({ points, imageWidth: 2 * width / extent, imageHeight: 2 * height / extent });
+  imageWidth = 2 * width / extent;
+  imageHeight = 2 * height / extent;
+  const count = renderer.setPoints({ points, imageWidth, imageHeight });
+  syncLine();
   currentCloud = points;
   exportButton.disabled = true;
   get('count').textContent = count.toLocaleString() + ' STRANDS';
@@ -295,7 +299,6 @@ function startPreview() {
   try {
     renderer = createRenderer(canvas);
     updateCloud(currentCloud ?? sampleImage(source));
-    syncLine();
     estimate.disabled = false;
   } catch (error) {
     console.error(error);

@@ -54,3 +54,12 @@ export function projectImageEdges(frame, width, height, segments) {
   }
   return { count, left, right };
 }
+
+// Position is measured perpendicular to the guide across the projected image extent.
+export function imageLine(width, height, angle, position) {
+  const sine = Math.sin(angle), cosine = Math.cos(angle);
+  const span = Math.abs(sine) * width + Math.abs(cosine) * height;
+  const offset = (.5 - position) * span;
+  const halfLength = .5 * (Math.abs(cosine) * width + Math.abs(sine) * height) + .08;
+  return { sine, cosine, offset, halfLength };
+}

@@ -22,8 +22,9 @@ export function createRenderer(canvas) {
     const line = last.emitter.line;
     let guide;
     if (line) {
-      const x = 1.2 * line.cosine, y = 1.2 * line.sine;
-      guide = [projectGuidePoint(frame, -x, line.centerY + y), projectGuidePoint(frame, x, line.centerY - y)];
+      const x = line.halfLength * line.cosine, y = line.halfLength * line.sine;
+      const cx = line.offset * line.sine, cy = line.offset * line.cosine;
+      guide = [projectGuidePoint(frame, cx - x, cy + y), projectGuidePoint(frame, cx + x, cy - y)];
     }
     last.emitter.draw(canvas.width, canvas.height, ratio, guide);
   }
@@ -51,7 +52,7 @@ export function createRenderer(canvas) {
       if (last?.depth !== options.depth || last?.scatter !== options.scatter || (field.line && !line)) {
         trails.history.clear();
       }
-      field.setLine(line);
+      field.setLine(line, options.scatter);
       if (!trails.history.size) {
         field.pose(options, frame);
         trails.capture(field);
